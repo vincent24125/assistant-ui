@@ -17,9 +17,13 @@ import {
   ToolGroupRoot,
   ToolGroupTrigger,
 } from "@/components/assistant-ui/tool-group";
+import { Badge } from "@/components/assistant-ui/badge";
+import { ComposerTriggerPopover } from "@/components/assistant-ui/composer-trigger-popover";
+import { Sources } from "@/components/assistant-ui/sources";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { LexicalComposerInput } from "@assistant-ui/react-lexical";
 import {
   ActionBarMorePrimitive,
   ActionBarPrimitive,
@@ -32,6 +36,9 @@ import {
   MessagePrimitive,
   SuggestionPrimitive,
   ThreadPrimitive,
+  unstable_useSlashCommandAdapter,
+  type Unstable_DirectiveFormatter,
+  type TextMessagePartComponent,
   type ToolCallMessagePartComponent,
   useAuiState,
 } from "@assistant-ui/react";
@@ -47,7 +54,9 @@ import {
   MoreHorizontalIcon,
   PencilIcon,
   RefreshCwIcon,
+  SearchIcon,
   SquareIcon,
+  XIcon,
 } from "lucide-react";
 import {
   createContext,
@@ -80,12 +89,65 @@ export type ThreadComponents = {
 
 export type ThreadProps = {
   components?: ThreadComponents | undefined;
+  slashSkills?: readonly ThreadSlashSkill[] | undefined;
+  slashIconMap?:
+    | Record<string, ComponentType<{ className?: string }>>
+    | undefined;
+};
+
+export type ThreadSlashSkill = {
+  id: string;
+  label: string;
+  description?: string | undefined;
+  icon?: string | undefined;
+};
+
+const skillDirectiveFormatter: Unstable_DirectiveFormatter = {
+  serialize: (item) => `:skill[${item.label}]{name=${item.id}}`,
+  parse: (text) => {
+    const segments: Array<
+      ReturnType<Unstable_DirectiveFormatter["parse"]>[number]
+    > = [];
+    const regex = /:skill\[([^\]\n]{1,1024})\]\{name=([^}\n]{1,1024})\}/gu;
+    let lastIndex = 0;
+
+    for (const match of text.matchAll(regex)) {
+      if (match.index > lastIndex) {
+        segments.push({
+          kind: "text",
+          text: text.slice(lastIndex, match.index),
+        });
+      }
+      segments.push({
+        kind: "mention",
+        type: "skill",
+        label: match[1]!,
+        id: match[2]!,
+      });
+      lastIndex = match.index + match[0].length;
+    }
+
+    if (lastIndex < text.length) {
+      segments.push({ kind: "text", text: text.slice(lastIndex) });
+    }
+
+    return segments.length > 0 ? segments : [{ kind: "text", text }];
+  },
 };
 
 const EMPTY_COMPONENTS: ThreadComponents = {};
 
 const ThreadComponentsContext =
   createContext<ThreadComponents>(EMPTY_COMPONENTS);
+const ThreadSlashSkillsContext = createContext<
+  | {
+      skills: readonly ThreadSlashSkill[];
+      iconMap?:
+        | Record<string, ComponentType<{ className?: string }>>
+        | undefined;
+    }
+  | undefined
+>(undefined);
 
 // Startup exposes a loading placeholder thread; treat it as a new chat so
 // the composer mounts centered. Loads after startup keep the docked layout.
@@ -93,12 +155,27 @@ const isNewChatView = (s: AssistantState) =>
   s.thread.messages.length === 0 &&
   (!s.thread.isLoading || s.threads.isLoading);
 
-export const Thread: FC<ThreadProps> = ({ components = EMPTY_COMPONENTS }) => {
+export const Thread: FC<ThreadProps> = ({
+  components = EMPTY_COMPONENTS,
+  slashSkills,
+  slashIconMap,
+}) => {
   const isEmpty = useAuiState(isNewChatView);
 
   return (
     <ThreadComponentsContext.Provider value={components}>
-      <ThreadRoot isEmpty={isEmpty} />
+      <ThreadSlashSkillsContext.Provider
+        value={
+          slashSkills
+            ? {
+                skills: slashSkills,
+                iconMap: slashIconMap,
+              }
+            : undefined
+        }
+      >
+        <ThreadRoot isEmpty={isEmpty} />
+      </ThreadSlashSkillsContext.Provider>
     </ThreadComponentsContext.Provider>
   );
 };
@@ -218,25 +295,124 @@ const ThreadSuggestionItem: FC = () => {
 };
 
 const Composer: FC = () => {
-  return (
+  const slashConfig = useContext(ThreadSlashSkillsContext);
+  const slashSkills = slashConfig?.skills;
+  const slash = unstable_useSlashCommandAdapter({
+    commands: (slashSkills ?? []).map((skill) => ({
+      id: skill.id,
+      label: skill.label,
+      description: skill.description,
+      icon: skill.icon,
+      execute: () => undefined,
+    })),
+    removeOnExecute: false,
+  });
+
+  const composer = (
     <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col">
+      {slashSkills && slashSkills.length > 0 && (
+        <ComposerTriggerPopover
+          char="/"
+          adapter={slash.adapter}
+          action={{
+            ...slash.action,
+            formatter: skillDirectiveFormatter,
+            removeOnExecute: false,
+          }}
+          iconMap={slashConfig?.iconMap ?? slash.iconMap}
+          fallbackIcon={slash.fallbackIcon}
+          emptyCategoriesLabel="No skills available"
+          emptyItemsLabel="No matching skills"
+        />
+      )}
       <ComposerPrimitive.AttachmentDropzone asChild>
         <div
           data-slot="aui_composer-shell"
           className="bg-background border-border/60 data-[dragging=true]:border-ring data-[dragging=true]:bg-accent/50 focus-within:border-border dark:border-muted-foreground/15 dark:bg-muted/30 dark:focus-within:border-muted-foreground/30 flex w-full flex-col gap-2 rounded-3xl border p-(--composer-padding) shadow-[0_4px_16px_-8px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] transition-[border-color,box-shadow] focus-within:shadow-[0_6px_24px_-8px_rgba(0,0,0,0.12),0_1px_2px_rgba(0,0,0,0.05)] data-[dragging=true]:border-dashed dark:shadow-none"
         >
           <ComposerAttachments />
-          <ComposerPrimitive.Input
+          <LexicalComposerInput
             placeholder="Send a message..."
-            className="aui-composer-input placeholder:text-muted-foreground/80 max-h-32 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-base outline-none"
-            rows={1}
+            className={cn(
+              "aui-composer-input relative max-h-32 min-h-10 w-full overflow-y-auto bg-transparent px-2.5 py-1 text-base outline-none",
+              "[&_.aui-lexical-input]:relative [&_.aui-lexical-input]:z-10 [&_.aui-lexical-input]:min-h-10 [&_.aui-lexical-input]:break-words [&_.aui-lexical-input]:whitespace-pre-wrap [&_.aui-lexical-input]:outline-none",
+              "[&_.aui-lexical-input_*]:m-0",
+              "[&_.aui-lexical-placeholder]:text-muted-foreground/80 [&_.aui-lexical-placeholder]:pointer-events-none [&_.aui-lexical-placeholder]:absolute [&_.aui-lexical-placeholder]:top-1 [&_.aui-lexical-placeholder]:left-2.5 [&_.aui-lexical-placeholder]:text-base",
+            )}
             autoFocus
             aria-label="Message input"
+            formatter={skillDirectiveFormatter}
+            directiveChip={SkillDirectiveChip}
           />
           <ComposerAction />
         </div>
       </ComposerPrimitive.AttachmentDropzone>
     </ComposerPrimitive.Root>
+  );
+
+  if (!slashSkills || slashSkills.length === 0) return composer;
+
+  return (
+    <ComposerPrimitive.Unstable_TriggerPopoverRoot>
+      {composer}
+    </ComposerPrimitive.Unstable_TriggerPopoverRoot>
+  );
+};
+
+const SkillDirectiveChip: FC<{
+  directiveId: string;
+  directiveType: string;
+  label: string;
+}> = ({ directiveId, directiveType, label }) => {
+  if (directiveType !== "skill") {
+    return (
+      <Badge
+        variant="info"
+        size="lg"
+        data-directive-type={directiveType}
+        data-directive-id={directiveId}
+        className="aui-directive-chip rounded-xl"
+      >
+        {label}
+      </Badge>
+    );
+  }
+
+  return (
+    <Badge
+      variant="info"
+      size="lg"
+      data-directive-type={directiveType}
+      data-directive-id={directiveId}
+      className="aui-directive-chip h-7 gap-1.5 rounded-md bg-blue-100 px-2.5 text-sm font-medium text-blue-700 hover:bg-blue-100/80"
+    >
+      <SearchIcon className="size-4" />
+      {label}
+      <XIcon className="size-4" />
+    </Badge>
+  );
+};
+
+const UserDirectiveText: TextMessagePartComponent = ({ text }) => {
+  const segments = skillDirectiveFormatter.parse(text);
+
+  return (
+    <p className="inline-flex flex-wrap items-center gap-1 whitespace-pre-wrap">
+      {segments.map((segment, index) => {
+        if (segment.kind === "text") {
+          return <span key={index}>{segment.text}</span>;
+        }
+
+        return (
+          <SkillDirectiveChip
+            key={`${segment.type}-${segment.id}-${index}`}
+            directiveId={segment.id}
+            directiveType={segment.type}
+            label={segment.label}
+          />
+        );
+      })}
+    </p>
   );
 };
 
@@ -348,6 +524,7 @@ const AssistantMessage: FC = () => {
           groupBy={groupPartByType({
             reasoning: ["group-chainOfThought", "group-reasoning"],
             "tool-call": ["group-chainOfThought", "group-tool"],
+            source: ["group-sources"],
             "standalone-tool-call": [],
           })}
         >
@@ -367,6 +544,15 @@ const AssistantMessage: FC = () => {
                     />
                     <ToolGroupContent>{children}</ToolGroupContent>
                   </ToolGroupRoot>
+                );
+              case "group-sources":
+                return (
+                  <div className="aui-message-sources mt-3 flex flex-wrap items-center gap-1.5">
+                    <span className="text-muted-foreground mr-1 text-xs">
+                      Sources
+                    </span>
+                    {children}
+                  </div>
                 );
               case "group-reasoning": {
                 if (ReasoningGroup) {
@@ -390,6 +576,8 @@ const AssistantMessage: FC = () => {
                 return <Reasoning {...part} />;
               case "tool-call":
                 return part.toolUI ?? <ToolFallbackComponent {...part} />;
+              case "source":
+                return <Sources {...part} />;
               case "data":
                 return part.dataRendererUI;
               case "indicator":
@@ -481,7 +669,7 @@ const UserMessage: FC = () => {
 
       <div className="aui-user-message-content-wrapper relative col-start-2 min-w-0">
         <div className="aui-user-message-content peer bg-muted text-foreground rounded-xl px-4 py-2 wrap-break-word empty:hidden">
-          <MessagePrimitive.Parts />
+          <MessagePrimitive.Parts components={{ Text: UserDirectiveText }} />
         </div>
         <div className="aui-user-action-bar-wrapper absolute start-0 top-1/2 -translate-x-full -translate-y-1/2 pe-2 peer-empty:hidden rtl:translate-x-full">
           <UserActionBar />

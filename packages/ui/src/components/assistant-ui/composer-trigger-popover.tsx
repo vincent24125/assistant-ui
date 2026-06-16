@@ -1,6 +1,12 @@
 "use client";
 
-import { memo, useRef, type ComponentPropsWithoutRef, type FC } from "react";
+import {
+  memo,
+  useRef,
+  type ComponentPropsWithoutRef,
+  type ComponentType,
+  type FC,
+} from "react";
 import {
   ComposerPrimitive,
   unstable_defaultDirectiveFormatter,
@@ -11,7 +17,7 @@ import {
 import { ChevronLeftIcon, ChevronRightIcon, SparklesIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-type IconComponent = FC<{ className?: string }>;
+type IconComponent = ComponentType<{ className?: string }>;
 
 type DirectiveBehaviorProps = {
   /** Formatter used to serialize the selected item into composer text. */

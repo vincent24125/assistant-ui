@@ -4363,6 +4363,9 @@ importers:
       '@assistant-ui/react-ai-sdk':
         specifier: workspace:*
         version: link:../react-ai-sdk
+      '@assistant-ui/react-lexical':
+        specifier: workspace:*
+        version: link:../react-lexical
       '@assistant-ui/react-markdown':
         specifier: workspace:*
         version: link:../react-markdown
@@ -4786,6 +4789,9 @@ importers:
       '@assistant-ui/react-ai-sdk':
         specifier: workspace:*
         version: link:../../packages/react-ai-sdk
+      '@assistant-ui/react-lexical':
+        specifier: workspace:*
+        version: link:../../packages/react-lexical
       '@assistant-ui/react-markdown':
         specifier: workspace:*
         version: link:../../packages/react-markdown

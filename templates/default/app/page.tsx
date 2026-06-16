@@ -1,5 +1,5 @@
-import { Assistant } from "./assistant";
+import { AgentWorkspace } from "./agent-workspace";
 
 export default function Home() {
-  return <Assistant />;
+  return <AgentWorkspace />;
 }
