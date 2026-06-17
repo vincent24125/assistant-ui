@@ -23,6 +23,7 @@ export type DirectiveChipProps = {
   directiveId: string;
   directiveType: string;
   label: string;
+  onRemove?: (() => void) | undefined;
 };
 
 const DirectiveChipContext = createContext<FC<DirectiveChipProps> | null>(null);
@@ -197,12 +198,17 @@ export class DirectiveNode extends DecoratorNode<ReactNode> {
     return true;
   }
 
-  override decorate(_editor: LexicalEditor, _config: EditorConfig): ReactNode {
+  override decorate(editor: LexicalEditor, _config: EditorConfig): ReactNode {
     return (
       <DirectiveChipRenderer
         directiveId={this.__directiveId}
         directiveType={this.__directiveType}
         label={this.__label}
+        onRemove={() => {
+          editor.update(() => {
+            this.getWritable().remove();
+          });
+        }}
       />
     );
   }

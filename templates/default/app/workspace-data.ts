@@ -33,13 +33,12 @@ export type AssetCategory =
   | "Images"
   | "Videos"
   | "Audios"
-  | "Documents"
-  | "Files";
+  | "Documents";
 
 export type Asset = {
   id: string;
   name: string;
-  type: "Image" | "Video" | "Audio" | "Document" | "File";
+  type: "Image" | "Video" | "Audio" | "Document";
   modified: string;
   size: string;
   description: string;
@@ -314,18 +313,9 @@ export const assetCategories: AssetCategory[] = [
   "Videos",
   "Audios",
   "Documents",
-  "Files",
 ];
 
 export const assets: Asset[] = [
-  {
-    id: "asset-seedance",
-    name: "seedance_2_0",
-    type: "File",
-    modified: "Today 12:12",
-    size: "18 items",
-    description: "Seedance render batch with selected candidate clips.",
-  },
   {
     id: "asset-imagen",
     name: "imagen_2_0",
