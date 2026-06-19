@@ -26,6 +26,11 @@ export type Workflow = {
   steps: WorkflowStep[];
   lastEdited: string;
   status: "Draft" | "Ready" | "Running" | "Archived";
+  owner: string;
+  preview: {
+    imageUrl: string;
+    background: string;
+  };
 };
 
 export type AssetCategory =
@@ -180,6 +185,12 @@ export const workflows: Workflow[] = [
     description: "Create hook variants, matrix tests, and review-ready ads.",
     lastEdited: "Today 14:20",
     status: "Ready",
+    owner: "Owner",
+    preview: {
+      imageUrl:
+        "https://images.unsplash.com/photo-1592945403244-b3fbafd7f539?auto=format&fit=crop&w=1200&q=80",
+      background: "bg-[#304560]",
+    },
     steps: [
       {
         id: "s1",
@@ -213,6 +224,12 @@ export const workflows: Workflow[] = [
     description: "Move from product angle to UGC scripts and video prompts.",
     lastEdited: "Yesterday",
     status: "Running",
+    owner: "Owner",
+    preview: {
+      imageUrl:
+        "https://images.unsplash.com/photo-1529139574466-a303027c1d8b?auto=format&fit=crop&w=1200&q=80",
+      background: "bg-[#c9c3c2]",
+    },
     steps: [
       {
         id: "s1",
@@ -230,6 +247,12 @@ export const workflows: Workflow[] = [
     description: "Decode competitor content into reusable creative patterns.",
     lastEdited: "Jun 14",
     status: "Draft",
+    owner: "Owner",
+    preview: {
+      imageUrl:
+        "https://images.unsplash.com/photo-1519861531473-9200262188bf?auto=format&fit=crop&w=1200&q=80",
+      background: "bg-[#443f2c]",
+    },
     steps: [
       {
         id: "s1",
@@ -257,6 +280,12 @@ export const workflows: Workflow[] = [
     description: "Review generated media before handoff.",
     lastEdited: "Jun 12",
     status: "Ready",
+    owner: "Owner",
+    preview: {
+      imageUrl:
+        "https://images.unsplash.com/photo-1516387938699-a93567ec168e?auto=format&fit=crop&w=1200&q=80",
+      background: "bg-[#8f2f2d]",
+    },
     steps: [
       {
         id: "s1",
@@ -284,6 +313,12 @@ export const workflows: Workflow[] = [
     description: "Prepare final copy, files, owners, and launch notes.",
     lastEdited: "Jun 10",
     status: "Archived",
+    owner: "Owner",
+    preview: {
+      imageUrl:
+        "https://images.unsplash.com/photo-1557804506-669a67965ba0?auto=format&fit=crop&w=1200&q=80",
+      background: "bg-[#d7d5cf]",
+    },
     steps: [
       {
         id: "s1",

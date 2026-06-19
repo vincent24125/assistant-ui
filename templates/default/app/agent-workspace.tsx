@@ -2,9 +2,12 @@
 
 import {
   type ComponentType,
+  type CSSProperties,
   type ElementType,
   type FormEvent,
+  type PointerEvent,
   type ReactNode,
+  type WheelEvent,
   useEffect,
   useMemo,
   useRef,
@@ -43,19 +46,28 @@ import {
   List,
   Loader2,
   Maximize2,
+  Minus,
   Minimize2,
   MoreHorizontal,
   PanelRightClose,
+  PanelLeftClose,
+  PanelLeftOpen,
   Play,
   Plus,
   Search,
   Send,
   Sparkles,
+  UploadCloud,
   Upload,
   WorkflowIcon,
   X,
 } from "lucide-react";
 import { Badge as AssistantBadge } from "@/components/assistant-ui/badge";
+import {
+  CopilotAssistantTurn,
+  CopilotComposer,
+  CopilotUserTurn,
+} from "@/components/assistant-ui/copilot";
 import { File as AssistantFile } from "@/components/assistant-ui/file";
 import { Thread } from "@/components/assistant-ui/thread";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
@@ -63,7 +75,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
-  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -80,6 +91,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -89,6 +101,7 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Select,
   SelectContent,
@@ -97,6 +110,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
+import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
 import {
   Table,
   TableBody,
@@ -112,7 +127,6 @@ import {
   type HistoryItem,
   type SectionId,
   type Workflow,
-  type WorkflowStep,
   type WorkspaceDocument,
   assetCategories,
   assets,
@@ -147,12 +161,78 @@ type SkillOption = {
   icon: ComponentType<{ className?: string }>;
 };
 
+type WorkflowNodeKind =
+  | "asset-image"
+  | "video-generation"
+  | "video-stitch"
+  | "agent"
+  | "image-prompt"
+  | "audio-prompt";
+
+type WorkflowCanvasNode = {
+  id: string;
+  kind: WorkflowNodeKind;
+  title: string;
+  label: string;
+  meta: string;
+  x: number;
+  y: number;
+  filename?: string;
+};
+
 const navIcons: Record<SectionId, ElementType> = {
   agent: Bot,
   workflow: WorkflowIcon,
   assets: Folder,
   history: History,
 };
+
+const workflowNodeIconClassName =
+  "bg-muted text-muted-foreground border-border";
+const workflowNodeBadgeClassName =
+  "border-border bg-background text-foreground";
+const workflowNodePortClassName = "border-blue-500";
+
+const initialWorkflowCanvasNodes: WorkflowCanvasNode[] = [
+  {
+    id: "asset-1",
+    kind: "asset-image",
+    title: "女生1",
+    label: "[资产-image]",
+    meta: "图片",
+    x: 180,
+    y: 260,
+  },
+  {
+    id: "video-1",
+    kind: "video-generation",
+    title: "生成视频 1",
+    label: "[Op-remote]",
+    meta: "片段",
+    x: 580,
+    y: 220,
+  },
+  {
+    id: "stitch-1",
+    kind: "video-stitch",
+    title: "视频片段拼接",
+    label: "[Op-local]",
+    meta: "成片",
+    x: 1080,
+    y: 430,
+    filename: "video-only-cut.mp4",
+  },
+  {
+    id: "stitch-2",
+    kind: "video-stitch",
+    title: "Video segment stitch 4",
+    label: "[Op-local]",
+    meta: "成片",
+    x: 300,
+    y: 560,
+    filename: "cut.mp4",
+  },
+];
 
 const agentPlanItems = [
   { title: "脚本变体 - 1.0", status: "done" },
@@ -200,8 +280,35 @@ const getPreviewKey = (preview: PreviewItem) =>
 const getPreviewTitle = (preview: PreviewItem) =>
   preview.kind === "document" ? preview.item.title : preview.item.name;
 
+const clampCanvasZoom = (zoom: number) => Math.min(1.6, Math.max(0.25, zoom));
+
+const getNextCanvasZoom = (zoom: number, delta: number) =>
+  clampCanvasZoom(Number((zoom + delta).toFixed(2)));
+
+function zoomCanvasViewport({
+  event,
+  viewport,
+  currentZoom,
+  nextZoom,
+}: {
+  event: WheelEvent<HTMLDivElement>;
+  viewport: HTMLDivElement;
+  currentZoom: number;
+  nextZoom: number;
+}) {
+  const bounds = viewport.getBoundingClientRect();
+  const offsetX = event.clientX - bounds.left;
+  const offsetY = event.clientY - bounds.top;
+  const canvasX = (viewport.scrollLeft + offsetX) / currentZoom;
+  const canvasY = (viewport.scrollTop + offsetY) / currentZoom;
+
+  viewport.scrollLeft = canvasX * nextZoom - offsetX;
+  viewport.scrollTop = canvasY * nextZoom - offsetY;
+}
+
 export function AgentWorkspace() {
   const [activeSection, setActiveSection] = useState<SectionId>("agent");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [preview, setPreview] = useState<PreviewTarget>(null);
   const [previewTabs, setPreviewTabs] = useState<PreviewItem[]>([]);
   const [expandedPreview, setExpandedPreview] = useState(false);
@@ -266,7 +373,9 @@ export function AgentWorkspace() {
     <div className="bg-background text-foreground flex h-dvh overflow-hidden">
       <WorkspaceSidebar
         activeSection={activeSection}
+        collapsed={sidebarCollapsed}
         onSectionChange={changeSection}
+        onCollapsedChange={setSidebarCollapsed}
         onOpenHistoryTask={openHistoryTask}
       />
       <ResizableWorkspace
@@ -311,8 +420,14 @@ function ResizableWorkspace({
   onExpandPreviewChange: (expanded: boolean) => void;
   onPreviewChange: (preview: PreviewItem) => void;
 }) {
+  const [workflowCanvasOpen, setWorkflowCanvasOpen] = useState(false);
+  const [copilotCollapsed, setCopilotCollapsed] = useState(false);
   const showCopilot =
-    !expandedPreview && !preview && activeSection === "workflow";
+    !expandedPreview &&
+    !preview &&
+    activeSection === "workflow" &&
+    !workflowCanvasOpen &&
+    !copilotCollapsed;
   const rightPanel =
     preview && !expandedPreview ? (
       <PreviewPanel
@@ -324,10 +439,20 @@ function ResizableWorkspace({
         onPreviewChange={onPreviewChange}
       />
     ) : showCopilot ? (
-      <CopilotPanel />
+      <CopilotPanel onCollapse={() => setCopilotCollapsed(true)} />
     ) : null;
   const hasRightPanel = Boolean(rightPanel);
   const rightPanelRef = useRef<ResizablePanelHandle | null>(null);
+  const mainPanelDefaultSize = hasRightPanel
+    ? preview
+      ? "66%"
+      : "74%"
+    : "100%";
+  const mainPanelMinSize =
+    hasRightPanel && activeSection === "workflow" ? "58%" : "36%";
+  const rightPanelDefaultSize = preview ? "34%" : "26%";
+  const rightPanelMinSize = preview ? "24%" : "18%";
+  const rightPanelMaxSize = preview ? "46%" : "32%";
 
   const main = (
     <main className="h-full min-w-0 overflow-hidden">
@@ -344,7 +469,11 @@ function ResizableWorkspace({
       ) : activeSection === "agent" ? (
         <AgentPage onOpenDocument={onOpenDocument} />
       ) : activeSection === "workflow" ? (
-        <WorkflowPage />
+        <WorkflowPage
+          copilotCollapsed={copilotCollapsed}
+          onCanvasOpenChange={setWorkflowCanvasOpen}
+          onExpandCopilot={() => setCopilotCollapsed(false)}
+        />
       ) : activeSection === "assets" ? (
         <AssetsPage onOpenAsset={onOpenAsset} />
       ) : (
@@ -358,7 +487,10 @@ function ResizableWorkspace({
 
   return (
     <ResizablePanelGroup className="min-w-0 flex-1" orientation="horizontal">
-      <ResizablePanel defaultSize="100%" minSize="36%">
+      <ResizablePanel
+        defaultSize={mainPanelDefaultSize}
+        minSize={mainPanelMinSize}
+      >
         {main}
       </ResizablePanel>
       {hasRightPanel && (
@@ -366,9 +498,9 @@ function ResizableWorkspace({
           <ResizableHandle className="z-10 -mx-1 w-2 bg-transparent after:hidden hover:bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0" />
           <ResizablePanel
             panelRef={rightPanelRef}
-            defaultSize={preview ? "36%" : "28%"}
-            minSize={preview ? "26%" : "22%"}
-            maxSize={preview ? "58%" : "38%"}
+            defaultSize={rightPanelDefaultSize}
+            minSize={rightPanelMinSize}
+            maxSize={rightPanelMaxSize}
           >
             <div className="h-full min-w-0 overflow-hidden border-l">
               {rightPanel}
@@ -382,33 +514,98 @@ function ResizableWorkspace({
 
 function WorkspaceSidebar({
   activeSection,
+  collapsed,
   onSectionChange,
+  onCollapsedChange,
   onOpenHistoryTask,
 }: {
   activeSection: SectionId;
+  collapsed: boolean;
   onSectionChange: (section: SectionId) => void;
+  onCollapsedChange: (collapsed: boolean) => void;
   onOpenHistoryTask: (task: string) => void;
 }) {
+  if (collapsed) {
+    return (
+      <aside className="bg-sidebar text-sidebar-foreground flex w-16 shrink-0 flex-col items-center border-r">
+        <div className="flex h-16 w-full items-center justify-center border-b">
+          <div className="bg-primary text-primary-foreground flex size-9 items-center justify-center rounded-lg">
+            <Sparkles className="size-4" />
+          </div>
+        </div>
+        <div className="flex w-full flex-col items-center gap-2 p-2">
+          <TooltipIconButton
+            tooltip="Expand sidebar"
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="rounded-md"
+            onClick={() => onCollapsedChange(false)}
+          >
+            <PanelLeftOpen />
+          </TooltipIconButton>
+          <TooltipIconButton
+            tooltip="New task"
+            type="button"
+            size="icon-sm"
+            className="rounded-md"
+          >
+            <Plus />
+          </TooltipIconButton>
+        </div>
+        <nav className="flex w-full flex-col items-center gap-1 px-2">
+          {sections.map((section) => {
+            const Icon = navIcons[section.id];
+            const active = section.id === activeSection;
+            return (
+              <TooltipIconButton
+                key={section.id}
+                tooltip={section.label}
+                type="button"
+                variant={active ? "secondary" : "ghost"}
+                size="icon-sm"
+                className="rounded-md"
+                onClick={() => onSectionChange(section.id)}
+              >
+                <Icon />
+              </TooltipIconButton>
+            );
+          })}
+        </nav>
+      </aside>
+    );
+  }
+
   return (
-    <aside className="bg-sidebar text-sidebar-foreground flex w-72 shrink-0 flex-col border-r">
-      <div className="flex h-16 items-center gap-3 border-b px-4">
+    <aside className="bg-sidebar text-sidebar-foreground flex w-16 shrink-0 flex-col border-r xl:w-56 2xl:w-64">
+      <div className="flex h-16 items-center justify-center gap-2.5 border-b px-2 xl:justify-start xl:px-3">
         <div className="bg-primary text-primary-foreground flex size-9 items-center justify-center rounded-lg">
           <Sparkles className="size-4" />
         </div>
-        <div className="min-w-0">
+        <div className="hidden min-w-0 flex-1 xl:block">
           <p className="truncate text-sm font-semibold">Agent Workbench</p>
           <p className="text-muted-foreground truncate text-xs">
             Local prototype
           </p>
         </div>
+        <TooltipIconButton
+          tooltip="Collapse sidebar"
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="hidden rounded-md xl:inline-flex"
+          onClick={() => onCollapsedChange(true)}
+        >
+          <PanelLeftClose />
+        </TooltipIconButton>
       </div>
-      <div className="p-3">
-        <Button className="w-full justify-start" size="sm">
+      <div className="p-2.5">
+        <Button className="w-full justify-center xl:justify-start" size="sm">
           <Plus />
-          New task
+          <span className="hidden xl:inline">New task</span>
         </Button>
       </div>
-      <nav className="space-y-1 px-3">
+      <nav className="space-y-1 px-2.5">
         {sections.map((section) => {
           const Icon = navIcons[section.id];
           const active = section.id === activeSection;
@@ -417,20 +614,20 @@ function WorkspaceSidebar({
               key={section.id}
               type="button"
               onClick={() => onSectionChange(section.id)}
-              className={`flex h-9 w-full items-center gap-2 rounded-md px-3 text-sm transition-colors ${
+              className={`flex h-9 w-full items-center justify-center gap-2 rounded-md px-3 text-sm transition-colors xl:justify-start ${
                 active
                   ? "bg-sidebar-accent text-sidebar-accent-foreground"
                   : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground"
               }`}
             >
               <Icon className="size-4" />
-              {section.label}
+              <span className="hidden xl:inline">{section.label}</span>
             </button>
           );
         })}
       </nav>
       <Separator className="my-4" />
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+      <div className="hidden min-h-0 flex-1 overflow-y-auto px-2.5 pb-4 xl:block">
         <p className="text-muted-foreground mb-2 px-3 text-xs font-medium">
           History
         </p>
@@ -627,9 +824,10 @@ function SkillComposer({
   );
 
   return (
-    <form
+    <CopilotComposer.Root
       onSubmit={onSubmit}
-      className={cn("relative flex min-w-0 flex-col gap-2", className)}
+      className={className}
+      compact={compact}
     >
       {showSkills && (
         <Command className="absolute bottom-[calc(100%+0.5rem)] left-0 z-20 w-full overflow-hidden rounded-lg border shadow-lg">
@@ -666,21 +864,16 @@ function SkillComposer({
           </CommandList>
         </Command>
       )}
-      <div
-        className={cn(
-          "bg-background border-border/60 focus-within:border-border flex min-w-0 flex-col gap-2 rounded-3xl border p-2 shadow-[0_4px_16px_-8px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] transition-[border-color,box-shadow] focus-within:shadow-[0_6px_24px_-8px_rgba(0,0,0,0.12),0_1px_2px_rgba(0,0,0,0.05)]",
-          compact && "rounded-xl",
-        )}
-      >
+      <CopilotComposer.Shell compact={compact}>
         {selectedSkill && (
-          <div className="flex px-1 pt-1">
+          <CopilotComposer.AttachmentSlot>
             <SkillChip
               skill={selectedSkill}
               onRemove={() => onSkillChange(undefined)}
             />
-          </div>
+          </CopilotComposer.AttachmentSlot>
         )}
-        <div className="min-w-0">
+        <CopilotComposer.InputSlot>
           <Textarea
             value={input}
             onChange={(event) => onInputChange(event.target.value)}
@@ -691,8 +884,8 @@ function SkillComposer({
               compact && "h-9 text-sm",
             )}
           />
-        </div>
-        <div className="relative flex items-center justify-between">
+        </CopilotComposer.InputSlot>
+        <CopilotComposer.Action>
           <TooltipIconButton
             tooltip="Add attachment"
             type="button"
@@ -713,9 +906,9 @@ function SkillComposer({
           >
             {compact ? <Send /> : <ArrowUp className="size-4.5" />}
           </TooltipIconButton>
-        </div>
-      </div>
-    </form>
+        </CopilotComposer.Action>
+      </CopilotComposer.Shell>
+    </CopilotComposer.Root>
   );
 }
 
@@ -868,20 +1061,61 @@ function DocumentCard({
   );
 }
 
-function WorkflowPage() {
+function WorkflowPage({
+  copilotCollapsed,
+  onCanvasOpenChange,
+  onExpandCopilot,
+}: {
+  copilotCollapsed: boolean;
+  onCanvasOpenChange?: (open: boolean) => void;
+  onExpandCopilot: () => void;
+}) {
   const [query, setQuery] = useState("");
   const [selectedWorkflow, setSelectedWorkflow] = useState<Workflow | null>(
     null,
   );
+  const [workflowMode, setWorkflowMode] = useState<"edit" | "workbench">(
+    "edit",
+  );
+  const newWorkflow = useMemo(
+    () => ({
+      ...workflows[0],
+      id: "wf-new",
+      name: "Untitled Workflow",
+      description: "Draft workflow canvas with local node and asset states.",
+      lastEdited: "Now",
+      status: "Draft" as const,
+      steps: [],
+    }),
+    [],
+  );
   const filtered = workflows.filter((workflow) =>
     workflow.name.toLowerCase().includes(query.toLowerCase()),
   );
+  const openWorkflowEditor = () => setWorkflowMode("edit");
+
+  useEffect(() => {
+    onCanvasOpenChange?.(false);
+  }, [onCanvasOpenChange, selectedWorkflow, workflowMode]);
 
   if (selectedWorkflow) {
+    if (workflowMode === "workbench") {
+      return (
+        <WorkflowRunWorkbench
+          workflow={selectedWorkflow}
+          onBack={() => setSelectedWorkflow(null)}
+          onEdit={openWorkflowEditor}
+        />
+      );
+    }
+
     return (
       <WorkflowCanvas
         workflow={selectedWorkflow}
+        copilotCollapsed={copilotCollapsed}
         onBack={() => setSelectedWorkflow(null)}
+        onExpandCopilot={onExpandCopilot}
+        onWorkbench={() => setWorkflowMode("workbench")}
       />
     );
   }
@@ -892,6 +1126,12 @@ function WorkflowPage() {
         title="Workflow"
         description="Review workflow canvases and local run states."
       >
+        {copilotCollapsed && (
+          <Button variant="outline" size="sm" onClick={onExpandCopilot}>
+            <Bot />
+            Copilot
+          </Button>
+        )}
         <div className="relative w-64">
           <Search className="text-muted-foreground absolute top-2.5 left-3 size-4" />
           <Input
@@ -901,18 +1141,26 @@ function WorkflowPage() {
             className="pl-9"
           />
         </div>
-        <Button onClick={() => setSelectedWorkflow(workflows[0])}>
+        <Button
+          onClick={() => {
+            setWorkflowMode("edit");
+            setSelectedWorkflow(newWorkflow);
+          }}
+        >
           <Plus />
           New workflow
         </Button>
       </WorkspaceHeader>
-      <div className="min-h-0 flex-1 overflow-y-auto p-6">
-        <div className="grid gap-4 xl:grid-cols-2 2xl:grid-cols-3">
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 2xl:p-6">
+        <div className="grid grid-cols-3 gap-x-4 gap-y-6 2xl:gap-x-5 2xl:gap-y-7">
           {filtered.map((workflow) => (
             <WorkflowCard
               key={workflow.id}
               workflow={workflow}
-              onOpen={() => setSelectedWorkflow(workflow)}
+              onOpen={() => {
+                setWorkflowMode("edit");
+                setSelectedWorkflow(workflow);
+              }}
             />
           ))}
         </div>
@@ -929,180 +1177,1050 @@ function WorkflowCard({
   onOpen: () => void;
 }) {
   return (
-    <Card className="rounded-lg">
-      <CardHeader>
-        <CardTitle>{workflow.name}</CardTitle>
-        <CardDescription>{workflow.description}</CardDescription>
-        <CardAction>
-          <Badge
-            variant={workflow.status === "Running" ? "default" : "outline"}
+    <article className="group">
+      <div
+        className={cn(
+          "relative aspect-[1.72] w-full overflow-hidden rounded-lg",
+          "bg-muted shadow-sm ring-1 ring-black/5 transition duration-200",
+          "group-hover:shadow-md",
+          workflow.preview.background,
+        )}
+      >
+        <button
+          type="button"
+          onClick={onOpen}
+          className="focus-visible:ring-ring absolute inset-0 z-10 rounded-lg focus-visible:ring-2 focus-visible:outline-none"
+          aria-label={`Open ${workflow.name}`}
+        />
+        <img
+          src={workflow.preview.imageUrl}
+          alt=""
+          className="h-full w-full object-cover"
+        />
+        <div className="absolute inset-0 bg-linear-to-r from-black/15 via-transparent to-black/15" />
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="secondary"
+              size="icon-sm"
+              className="text-foreground absolute top-3 right-3 z-20 bg-white/95 opacity-0 shadow-sm ring-1 ring-black/10 transition-opacity group-hover:opacity-100 hover:bg-white data-[state=open]:opacity-100"
+              aria-label={`${workflow.name} menu`}
+            >
+              <MoreHorizontal />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            sideOffset={6}
+            className="w-44"
+            onClick={(event) => event.stopPropagation()}
           >
-            {workflow.status}
-          </Badge>
-        </CardAction>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-muted-foreground">
-            {workflow.steps.length} nodes
-          </span>
-          <span className="text-muted-foreground">{workflow.lastEdited}</span>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={onOpen}>
-            <Edit3 />
-            Edit
-          </Button>
-          <Button size="sm" onClick={onOpen}>
-            <Play />
-            Run
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
+            <DropdownMenuItem>Open in New Tab</DropdownMenuItem>
+            <DropdownMenuItem>Copy Link</DropdownMenuItem>
+            <DropdownMenuItem>Duplicate</DropdownMenuItem>
+            <DropdownMenuItem>Rename</DropdownMenuItem>
+            <DropdownMenuItem>Share</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive">Delete</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      <div className="mt-3">
+        <h3 className="line-clamp-1 text-sm font-semibold tracking-normal">
+          {workflow.name}
+        </h3>
+        <p className="text-muted-foreground mt-1 line-clamp-1 text-xs">
+          Updated {workflow.lastEdited.toLowerCase()} · {workflow.owner}
+        </p>
+      </div>
+    </article>
   );
 }
 
 function WorkflowCanvas({
   workflow,
+  copilotCollapsed,
   onBack,
+  onExpandCopilot,
+  onWorkbench,
 }: {
   workflow: Workflow;
+  copilotCollapsed: boolean;
   onBack: () => void;
+  onExpandCopilot: () => void;
+  onWorkbench: () => void;
 }) {
+  const editViewportRef = useRef<HTMLDivElement | null>(null);
+  const [canvasZoom, setCanvasZoom] = useState(1);
+
+  const zoomCanvasWithWheel = (event: WheelEvent<HTMLDivElement>) => {
+    if (!event.ctrlKey && !event.metaKey) return;
+
+    event.preventDefault();
+    const viewport = editViewportRef.current;
+    if (!viewport) return;
+
+    const delta = event.deltaY > 0 ? -0.08 : 0.08;
+    const nextZoom = getNextCanvasZoom(canvasZoom, delta);
+    if (nextZoom === canvasZoom) return;
+
+    zoomCanvasViewport({
+      event,
+      viewport,
+      currentZoom: canvasZoom,
+      nextZoom,
+    });
+    setCanvasZoom(nextZoom);
+  };
+
   return (
-    <section className="flex h-full flex-col">
-      <WorkspaceHeader
-        title={workflow.name}
-        description="Canvas-style workflow view using local cards and states."
-      >
-        <Button variant="outline" onClick={onBack}>
-          <ArrowLeft />
-          Back
-        </Button>
-        <Button>
-          <Play />
-          Run
-        </Button>
-      </WorkspaceHeader>
-      <div className="bg-muted/30 min-h-0 flex-1 overflow-auto p-6">
-        <div className="relative min-h-[680px] min-w-[880px] rounded-lg border bg-[radial-gradient(circle_at_1px_1px,var(--border)_1px,transparent_0)] bg-[length:24px_24px] p-8">
-          <CanvasNode
-            className="absolute top-10 left-10"
-            icon={GitBranch}
-            eyebrow="Trigger"
-            title="User request"
-            description="Chat prompt starts this local workflow."
-            status="Ready"
-          />
-          {workflow.steps.map((step, index) => (
-            <WorkflowNode
-              key={step.id}
-              step={step}
-              index={index}
-              total={workflow.steps.length}
+    <section className="bg-background flex h-full flex-col">
+      <WorkflowCanvasTopBar
+        workflow={workflow}
+        copilotCollapsed={copilotCollapsed}
+        onExpandCopilot={onExpandCopilot}
+        onWorkbench={onWorkbench}
+      />
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b px-6 text-sm">
+        <button
+          type="button"
+          onClick={onBack}
+          className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 transition-colors"
+        >
+          <ArrowLeft className="size-4" />
+          Workflow list
+        </button>
+        <span className="text-muted-foreground">/</span>
+        <span className="truncate font-semibold">{workflow.name}</span>
+      </div>
+      <div className="grid min-h-0 flex-1 grid-cols-[clamp(220px,22vw,280px)_minmax(520px,1fr)] overflow-auto xl:overflow-hidden">
+        <WorkflowCanvasLibrary />
+        <div
+          ref={editViewportRef}
+          onWheel={zoomCanvasWithWheel}
+          className="min-h-0 overflow-auto"
+        >
+          <div
+            className="origin-top-left"
+            style={{
+              transform: `scale(${canvasZoom})`,
+              width: `${100 / canvasZoom}%`,
+              height: `${100 / canvasZoom}%`,
+            }}
+          >
+            <WorkflowCanvasBoard
+              zoom={canvasZoom}
+              initialNodes={
+                workflow.id === "wf-new" ? [] : initialWorkflowCanvasNodes
+              }
             />
-          ))}
-          <CanvasNode
-            className="absolute top-[470px] left-[610px]"
-            icon={FileCheck2}
-            eyebrow="Approval"
-            title="Review output"
-            description="Approver checks generated document and run state."
-            status="Review"
-          />
+          </div>
         </div>
       </div>
     </section>
   );
 }
 
-function WorkflowNode({
-  step,
-  index,
-  total,
+function WorkflowRunWorkbench({
+  workflow,
+  onBack,
+  onEdit,
 }: {
-  step: WorkflowStep;
-  index: number;
-  total: number;
+  workflow: Workflow;
+  onBack: () => void;
+  onEdit: () => void;
 }) {
-  const positions = [
-    "top-10 left-[330px]",
-    "top-[190px] left-[520px]",
-    "top-[350px] left-[260px]",
-    "top-[500px] left-[60px]",
+  const filters = [
+    "全部",
+    "运行中",
+    "待审",
+    "等待上游",
+    "完成",
+    "失败",
+    "拒绝",
+    "已取消",
+    "已过期",
   ];
 
   return (
-    <>
-      <Connector index={index} total={total} />
-      <CanvasNode
-        className={`absolute ${positions[index] ?? "top-[520px] left-[430px]"}`}
-        icon={Bot}
-        eyebrow={step.owner}
-        title={step.title}
-        description="Local node state shown as a canvas interaction placeholder."
-        status={step.status}
+    <section className="bg-background flex h-full flex-col">
+      <WorkflowCanvasTopBar
+        workflow={workflow}
+        mode="workbench"
+        onEdit={onEdit}
       />
-    </>
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b px-6 text-sm">
+        <button
+          type="button"
+          onClick={onBack}
+          className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 transition-colors"
+        >
+          <ArrowLeft className="size-4" />
+          Workflow list
+        </button>
+        <span className="text-muted-foreground">/</span>
+        <span className="font-semibold">执行记录</span>
+      </div>
+      <main className="mx-auto w-full max-w-7xl flex-1 px-8 py-8">
+        <div className="mb-6 flex items-center justify-between">
+          <h2 className="text-lg font-semibold">执行记录</h2>
+          <div className="flex items-center gap-2">
+            <div className="bg-muted flex rounded-lg p-1">
+              {filters.map((filter) => (
+                <Button
+                  key={filter}
+                  variant={filter === "全部" ? "secondary" : "ghost"}
+                  size="sm"
+                >
+                  {filter}
+                </Button>
+              ))}
+            </div>
+            <Button variant="outline" size="sm">
+              <ArrowLeft className="-rotate-45" />
+              刷新
+            </Button>
+          </div>
+        </div>
+        <div className="flex h-44 flex-col items-center justify-center rounded-xl border border-dashed">
+          <p className="text-muted-foreground text-sm">还没有实例。</p>
+          <Button variant="ghost" onClick={onEdit}>
+            编辑流程
+            <ArrowUp className="rotate-90" />
+          </Button>
+        </div>
+      </main>
+    </section>
   );
 }
 
-function Connector({ index, total }: { index: number; total: number }) {
-  const connectors = [
-    "top-[88px] left-[262px] w-[76px]",
-    "top-[175px] left-[490px] h-[70px] w-[76px] rotate-45",
-    "top-[340px] left-[435px] w-[110px] -rotate-12",
-    "top-[500px] left-[245px] w-[390px] rotate-6",
-  ];
+function WorkflowCanvasTopBar({
+  workflow,
+  copilotCollapsed = false,
+  mode = "edit",
+  onEdit,
+  onExpandCopilot,
+  onWorkbench,
+}: {
+  workflow: Workflow;
+  copilotCollapsed?: boolean;
+  mode?: "edit" | "workbench";
+  onEdit?: () => void;
+  onExpandCopilot?: () => void;
+  onWorkbench?: () => void;
+}) {
+  return (
+    <header className="flex h-16 shrink-0 items-center justify-between gap-3 overflow-hidden border-b px-4">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <div className="flex min-w-0 shrink items-center gap-3">
+          <div className="bg-primary text-primary-foreground flex size-8 shrink-0 items-center justify-center rounded-md font-semibold">
+            P
+          </div>
+          <h1 className="max-w-44 truncate text-base font-semibold xl:max-w-none">
+            Workflow Workbench
+          </h1>
+        </div>
+        <Badge
+          variant="outline"
+          className="hidden h-9 max-w-56 shrink truncate rounded-md px-3 text-sm lg:inline-flex 2xl:max-w-72"
+        >
+          Template: pure video generation
+        </Badge>
+        <div className="hidden shrink-0 items-center gap-2 text-xs xl:flex">
+          <WorkflowIcon className="text-muted-foreground size-4" />
+          <span className="text-muted-foreground">Service account</span>
+        </div>
+        <div className="hidden items-center gap-2 2xl:flex">
+          <ToolbarMetric label="Reserved credits" value="0" />
+          <ToolbarMetric label="Available credits" value="4,128.75" />
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        {mode === "workbench" ? (
+          <Button onClick={onEdit}>
+            <WorkflowIcon />
+            编辑流程
+          </Button>
+        ) : (
+          <>
+            <Button variant="outline" size="sm" className="hidden xl:flex">
+              <Folder />
+              06/18, 08:47:40 PM
+            </Button>
+            <Button variant="outline" size="sm">
+              <span className="size-2 rounded-full bg-amber-500" />
+              Save
+            </Button>
+            <Button variant="outline" size="sm">
+              <Play />
+              Run
+            </Button>
+            <div className="bg-muted flex h-9 min-w-12 items-center justify-center rounded-md px-3 text-sm font-semibold">
+              {workflow.steps.length || 1}
+            </div>
+            <Button onClick={onWorkbench} size="sm">
+              <WorkflowIcon />
+              工作台
+            </Button>
+            {copilotCollapsed && (
+              <Button variant="outline" size="sm" onClick={onExpandCopilot}>
+                <Bot />
+                Copilot
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+    </header>
+  );
+}
 
-  if (index >= Math.min(total, connectors.length)) return null;
+function WorkflowCanvasBoard({
+  zoom,
+  initialNodes = initialWorkflowCanvasNodes,
+}: {
+  zoom: number;
+  initialNodes?: WorkflowCanvasNode[];
+}) {
+  const [nodes, setNodes] = useState<WorkflowCanvasNode[]>(initialNodes);
+
+  const addNode = (
+    kind: WorkflowNodeKind,
+    clientX: number,
+    clientY: number,
+    target: EventTarget | null,
+  ) => {
+    const board =
+      target instanceof HTMLElement
+        ? target.closest("[data-workflow-board]")
+        : null;
+    const rect = board?.getBoundingClientRect();
+    const droppedX = rect ? (clientX - rect.left) / zoom : 560;
+    const droppedY = rect ? (clientY - rect.top) / zoom : 320;
+    const node = createWorkflowCanvasNode(kind, droppedX, droppedY);
+
+    setNodes((items) => [...items, node]);
+  };
+
+  const removeNode = (id: string) => {
+    setNodes((items) => items.filter((item) => item.id !== id));
+  };
+
   return (
     <div
-      className={`border-primary/30 absolute border-t-2 ${connectors[index]}`}
-    />
+      data-workflow-board
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => {
+        event.preventDefault();
+        const kind = event.dataTransfer.getData("application/x-workflow-node");
+        if (!isWorkflowNodeKind(kind)) return;
+        addNode(kind, event.clientX, event.clientY, event.target);
+      }}
+      className="relative min-h-[2400px] min-w-[3200px] bg-[#fbfbfb] bg-[radial-gradient(circle_at_1px_1px,var(--border)_1px,transparent_0)] bg-[length:22px_22px]"
+    >
+      {nodes.length === 0 && <WorkflowEmptyCanvasHint />}
+      {nodes.map((node) => (
+        <WorkflowCanvasNodeRenderer
+          key={node.id}
+          node={node}
+          onRemove={() => removeNode(node.id)}
+        />
+      ))}
+    </div>
   );
 }
 
-function CanvasNode({
-  className,
-  icon: Icon,
-  eyebrow,
-  title,
-  description,
-  status,
+function isWorkflowNodeKind(value: string): value is WorkflowNodeKind {
+  return [
+    "asset-image",
+    "video-generation",
+    "video-stitch",
+    "agent",
+    "image-prompt",
+    "audio-prompt",
+  ].includes(value);
+}
+
+function createWorkflowCanvasNode(
+  kind: WorkflowNodeKind,
+  x: number,
+  y: number,
+): WorkflowCanvasNode {
+  const id = `${kind}-${Date.now()}`;
+  const safeX = Math.max(24, Math.round(x - 160));
+  const safeY = Math.max(24, Math.round(y - 32));
+
+  switch (kind) {
+    case "asset-image":
+      return {
+        id,
+        kind,
+        title: "女生1",
+        label: "[资产-image]",
+        meta: "图片",
+        x: safeX,
+        y: safeY,
+      };
+    case "video-generation":
+      return {
+        id,
+        kind,
+        title: "生成视频",
+        label: "[Op-remote]",
+        meta: "片段",
+        x: safeX,
+        y: safeY,
+      };
+    case "video-stitch":
+      return {
+        id,
+        kind,
+        title: "视频片段拼接",
+        label: "[Op-local]",
+        meta: "成片",
+        x: safeX,
+        y: safeY,
+        filename: "video-only-cut.mp4",
+      };
+    case "image-prompt":
+      return {
+        id,
+        kind,
+        title: "写图片描述",
+        label: "[Agent]",
+        meta: "图片",
+        x: safeX,
+        y: safeY,
+      };
+    case "audio-prompt":
+      return {
+        id,
+        kind,
+        title: "写音频描述",
+        label: "[Agent]",
+        meta: "音频",
+        x: safeX,
+        y: safeY,
+      };
+    case "agent":
+      return {
+        id,
+        kind,
+        title: "Agent 节点",
+        label: "[Agent]",
+        meta: "Agent",
+        x: safeX,
+        y: safeY,
+      };
+  }
+}
+
+function WorkflowCanvasNodeRenderer({
+  node,
+  onRemove,
 }: {
-  className: string;
-  icon: ElementType;
-  eyebrow: string;
+  node: WorkflowCanvasNode;
+  onRemove: () => void;
+}) {
+  const className = "absolute";
+  const style = { left: node.x, top: node.y };
+
+  switch (node.kind) {
+    case "asset-image":
+      return (
+        <CanvasAssetNode
+          node={node}
+          onRemove={onRemove}
+          className={className}
+          style={style}
+        />
+      );
+    case "video-generation":
+      return (
+        <CanvasVideoNode
+          node={node}
+          onRemove={onRemove}
+          className={className}
+          style={style}
+        />
+      );
+    case "video-stitch":
+      return (
+        <CanvasStitchNode
+          node={node}
+          onRemove={onRemove}
+          className={className}
+          style={style}
+        />
+      );
+    case "agent":
+    case "image-prompt":
+    case "audio-prompt":
+      return (
+        <CanvasAgentNode
+          node={node}
+          onRemove={onRemove}
+          className={className}
+          style={style}
+        />
+      );
+  }
+}
+
+function WorkflowEmptyCanvasHint() {
+  return (
+    <div className="text-muted-foreground pointer-events-none absolute top-[280px] left-[460px] w-[520px] text-center text-xl leading-10">
+      <p>
+        从左侧拖入
+        <span className="border-border bg-background text-foreground mx-2 inline-flex rounded-md border px-2 py-1 font-medium shadow-xs">
+          资产
+        </span>
+        或
+        <span className="border-border bg-background text-foreground mx-2 inline-flex rounded-md border px-2 py-1 font-medium shadow-xs">
+          节点
+        </span>
+        搭建工作流
+      </p>
+      <p>
+        也可以在右侧和
+        <span className="border-border bg-background text-foreground mx-2 inline-flex rounded-md border px-2 py-1 font-medium shadow-xs">
+          Copilot
+        </span>
+        描述需求，让它帮你整理成可执行流程
+      </p>
+    </div>
+  );
+}
+
+function WorkflowCanvasLibrary() {
+  const [tab, setTab] = useState<"nodes" | "assets">("nodes");
+  const nodeItems = [
+    {
+      title: "生成视频",
+      detail: "逐段生成",
+      icon: GitBranch,
+      status: "Op-remote",
+      kind: "video-generation" as const,
+    },
+    {
+      title: "视频片段拼接",
+      detail: "按段拼接",
+      icon: FileCheck2,
+      status: "Op-local",
+      kind: "video-stitch" as const,
+    },
+    {
+      title: "Agent 节点",
+      detail: "稍后可用",
+      icon: Bot,
+      status: "Agent",
+      kind: "agent" as const,
+    },
+    {
+      title: "写图片描述",
+      detail: "稍后可用",
+      icon: Image,
+      status: "Agent",
+      kind: "image-prompt" as const,
+    },
+    {
+      title: "写音频描述",
+      detail: "稍后可用",
+      icon: FileAudio,
+      status: "Agent",
+      kind: "audio-prompt" as const,
+    },
+  ];
+
+  return (
+    <aside className="bg-background flex min-h-0 min-w-0 flex-col border-r">
+      <div className="flex h-14 shrink-0 items-center gap-2 border-b px-3">
+        <Button
+          type="button"
+          variant={tab === "nodes" ? "secondary" : "ghost"}
+          size="sm"
+          onClick={() => setTab("nodes")}
+        >
+          节点
+        </Button>
+        <Button
+          type="button"
+          variant={tab === "assets" ? "secondary" : "ghost"}
+          size="sm"
+          onClick={() => setTab("assets")}
+        >
+          资产
+        </Button>
+      </div>
+      <div className="shrink-0 border-b p-3">
+        <div className="relative">
+          <Search className="text-muted-foreground absolute top-2.5 left-3 size-4" />
+          <Input
+            readOnly
+            className="h-9 pl-9"
+            placeholder={
+              tab === "nodes"
+                ? "搜索角色库 / 节点模板"
+                : "搜索资产区 / 全局素材库"
+            }
+          />
+        </div>
+      </div>
+      <ScrollArea className="min-h-0 flex-1">
+        {tab === "nodes" ? (
+          <div className="space-y-2 p-3">
+            {nodeItems.map((item) => (
+              <WorkflowLibraryNode
+                key={`${item.title}-${item.detail}`}
+                title={item.title}
+                detail={item.detail}
+                icon={item.icon}
+                status={item.status}
+                kind={item.kind}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(112px,1fr))] gap-3 p-3">
+            {assets.slice(0, 10).map((asset) => (
+              <WorkflowAssetTile key={asset.id} asset={asset} />
+            ))}
+          </div>
+        )}
+      </ScrollArea>
+      {tab === "nodes" && (
+        <div className="border-t p-3">
+          <Button variant="outline" className="w-full">
+            <ArrowLeft />
+            恢复默认流程
+          </Button>
+        </div>
+      )}
+    </aside>
+  );
+}
+
+function WorkflowLibraryNode({
+  title,
+  detail,
+  icon: Icon,
+  status,
+  kind,
+}: {
   title: string;
-  description: string;
-  status: WorkflowStep["status"];
+  detail: string;
+  icon: ElementType;
+  status: string;
+  kind: WorkflowNodeKind;
 }) {
   return (
-    <Card className={`w-64 rounded-lg py-4 shadow-sm ${className}`}>
+    <button
+      type="button"
+      draggable
+      onDragStart={(event) => {
+        event.dataTransfer.setData("application/x-workflow-node", kind);
+        event.dataTransfer.effectAllowed = "copy";
+      }}
+      className={cn(
+        "hover:bg-muted/70 bg-background focus-visible:ring-ring/40 grid w-full grid-cols-[2rem_minmax(0,1fr)] items-center gap-3 rounded-lg border p-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none xl:grid-cols-[2rem_minmax(0,1fr)_auto]",
+      )}
+    >
+      <div
+        className={cn(
+          "flex size-8 shrink-0 items-center justify-center rounded-md border",
+          workflowNodeIconClassName,
+        )}
+      >
+        <Icon className="size-4" />
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-medium">{title}</p>
+        <p className="text-muted-foreground truncate text-xs">{detail}</p>
+      </div>
+      <Badge
+        variant="outline"
+        className={cn(
+          "col-start-2 mt-1 w-fit max-w-24 shrink-0 truncate xl:col-start-auto xl:mt-0",
+          workflowNodeBadgeClassName,
+        )}
+      >
+        {status}
+      </Badge>
+    </button>
+  );
+}
+
+function WorkflowAssetTile({ asset }: { asset: Asset }) {
+  const Icon = assetIconByType(asset.type);
+  return (
+    <button
+      type="button"
+      className="hover:bg-muted/70 bg-background min-w-0 rounded-lg border p-2 text-left transition-colors"
+    >
+      <div className="bg-muted flex aspect-video items-center justify-center rounded-md border">
+        <Icon className="text-muted-foreground size-6" />
+      </div>
+      <p className="mt-2 truncate text-xs font-medium">{asset.name}</p>
+      <p className="text-muted-foreground truncate text-xs">{asset.type}</p>
+    </button>
+  );
+}
+
+function CanvasAssetNode({
+  node,
+  onRemove,
+  className,
+  style,
+}: {
+  node: WorkflowCanvasNode;
+  onRemove: () => void;
+  className?: string;
+  style?: CSSProperties;
+}) {
+  return (
+    <Card
+      className={cn(
+        "w-[300px] overflow-visible rounded-lg py-4 shadow-md",
+        className,
+      )}
+      style={style}
+    >
       <CardContent className="space-y-3 px-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <div className="bg-muted flex size-8 shrink-0 items-center justify-center rounded-md border">
-              <Icon className="size-4" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-muted-foreground truncate text-xs">
-                {eyebrow}
-              </p>
-              <p className="truncate text-sm font-semibold">{title}</p>
-            </div>
-          </div>
-          <Badge variant={status === "Running" ? "default" : "outline"}>
-            {status}
-          </Badge>
+        <CanvasNodeHeader node={node} onRemove={onRemove} />
+        <div className="aspect-video overflow-hidden rounded-md border">
+          <img
+            src="https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=900&q=80"
+            alt=""
+            className="h-full w-full object-cover"
+          />
         </div>
-        <p className="text-muted-foreground line-clamp-2 text-xs">
-          {description}
-        </p>
+        <LabelledField label="命名槽" value="女生1" />
+        <LabelledField label="绑定文件" value="不绑定文件（清除）" />
+        <Button variant="outline" size="sm" className="w-full">
+          <Plus />
+          选择文件上传
+        </Button>
       </CardContent>
     </Card>
+  );
+}
+
+function CanvasVideoNode({
+  node,
+  onRemove,
+  className,
+  style,
+}: {
+  node: WorkflowCanvasNode;
+  onRemove: () => void;
+  className?: string;
+  style?: CSSProperties;
+}) {
+  return (
+    <Card
+      className={cn(
+        "w-[360px] overflow-visible rounded-lg py-4 shadow-md",
+        className,
+      )}
+      style={style}
+    >
+      <CardContent className="space-y-3 px-4">
+        <CanvasNodeHeader node={node} onRemove={onRemove} />
+        <CanvasNodeField label="生成服务模型">
+          <Select defaultValue="video-seedance-2-text">
+            <SelectTrigger className="h-9 w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="video-seedance-2-text">
+                video-seedance-2-text
+              </SelectItem>
+              <SelectItem value="video-seedance-2-image">
+                video-seedance-2-image
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        </CanvasNodeField>
+        <CanvasNodeField label="Prompt" required>
+          <Textarea
+            value="<<<女生1>>> is the wife (identity reference - keep her face, hair, skin tone, outfit exactly). Style & Mood: real handheld UGC iPhone aesthetic."
+            readOnly
+            className="min-h-28 resize-none font-mono text-xs leading-5"
+          />
+        </CanvasNodeField>
+        <CanvasNodeField
+          label="Reference Images"
+          hint="Reference image URLs to guide visual style, characters, or scene composition."
+        >
+          <CanvasReferenceUpload />
+          <Input readOnly placeholder="Or enter URL..." />
+          <div className="size-20 overflow-hidden rounded-md border">
+            <img
+              src="https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=400&q=80"
+              alt=""
+              className="h-full w-full object-cover"
+            />
+          </div>
+        </CanvasNodeField>
+        <CanvasNodeField
+          label="Reference Videos"
+          hint="Reference video URLs. Total length must not exceed 15 seconds."
+        >
+          <CanvasReferenceUpload />
+          <Input readOnly placeholder="Or enter URL..." />
+        </CanvasNodeField>
+        <CanvasNodeField
+          label="Reference Audios"
+          hint="Reference audio URLs. Total length must not exceed 15 seconds."
+        >
+          <CanvasReferenceUpload />
+          <Input readOnly placeholder="Or enter URL..." />
+        </CanvasNodeField>
+        <CanvasNodeField label="Aspect Ratio">
+          <Select defaultValue="3:4">
+            <SelectTrigger className="h-9 w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="16:9">16:9</SelectItem>
+              <SelectItem value="9:16">9:16</SelectItem>
+              <SelectItem value="3:4">3:4</SelectItem>
+              <SelectItem value="1:1">1:1</SelectItem>
+            </SelectContent>
+          </Select>
+        </CanvasNodeField>
+        <CanvasNodeField label="Resolution">
+          <Select defaultValue="720p">
+            <SelectTrigger className="h-9 w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="720p">720p</SelectItem>
+              <SelectItem value="1080p">1080p</SelectItem>
+            </SelectContent>
+          </Select>
+        </CanvasNodeField>
+        <CanvasNodeField
+          label="Duration"
+          meta="4 - 15"
+          hint="The duration of the generated video in seconds."
+        >
+          <div className="grid grid-cols-[minmax(0,1fr)_72px] items-center gap-3">
+            <Slider defaultValue={[14]} min={4} max={15} step={1} />
+            <Input value="14" readOnly className="h-9 text-sm" />
+          </div>
+        </CanvasNodeField>
+        <CanvasNodeField
+          label="Enable Web Search"
+          hint="Enable web search for real-time information."
+        >
+          <CanvasSwitchRow checked={false} label="Disabled" />
+        </CanvasNodeField>
+        <CanvasNodeField
+          label="Generate Audio"
+          hint="Whether to generate native audio synchronized with the output video."
+        >
+          <CanvasSwitchRow checked label="Enabled" />
+        </CanvasNodeField>
+        <div className="text-muted-foreground flex items-center gap-2 border-t pt-2 text-xs font-medium">
+          <ArrowLeft className="size-3.5 -rotate-180" />
+          Results
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function CanvasStitchNode({
+  node,
+  onRemove,
+  className,
+  style,
+}: {
+  node: WorkflowCanvasNode;
+  onRemove: () => void;
+  className?: string;
+  style?: CSSProperties;
+}) {
+  const segments = ["第 1 段", "第 2 段", "第 3 段", "第 4 段"];
+  return (
+    <Card
+      className={cn(
+        "w-[300px] overflow-visible rounded-lg py-4 shadow-md",
+        className,
+      )}
+      style={style}
+    >
+      <CardContent className="space-y-3 px-4">
+        <CanvasNodeHeader node={node} onRemove={onRemove} />
+        <p className="text-muted-foreground text-xs">按段拼接</p>
+        {segments.map((segment) => (
+          <CanvasNodeField key={segment} label={segment} required>
+            <div className="flex items-center justify-end gap-1">
+              <Button variant="ghost" size="icon-xs">
+                <ArrowUp />
+              </Button>
+              <Button variant="ghost" size="icon-xs">
+                <ArrowLeft className="-rotate-90" />
+              </Button>
+              <Button variant="ghost" size="icon-xs">
+                <X />
+              </Button>
+            </div>
+          </CanvasNodeField>
+        ))}
+        <Button variant="outline" size="sm" className="w-full">
+          <Plus />
+          添加段
+        </Button>
+        <LabelledField label="成片文件名" value={node.filename ?? "cut.mp4"} />
+      </CardContent>
+    </Card>
+  );
+}
+
+function CanvasAgentNode({
+  node,
+  onRemove,
+  className,
+  style,
+}: {
+  node: WorkflowCanvasNode;
+  onRemove: () => void;
+  className?: string;
+  style?: CSSProperties;
+}) {
+  return (
+    <Card
+      className={cn(
+        "w-[300px] overflow-visible rounded-lg py-4 shadow-md",
+        className,
+      )}
+      style={style}
+    >
+      <CardContent className="space-y-3 px-4">
+        <CanvasNodeHeader node={node} onRemove={onRemove} />
+        <CanvasNodeField label="Prompt">
+          <Textarea
+            readOnly
+            value="Use the current workflow context and write a structured prompt for the next production step."
+            className="min-h-24 resize-none text-xs leading-5"
+          />
+        </CanvasNodeField>
+        <CanvasNodeField label="Output">
+          <div className="bg-background rounded-md border px-3 py-2 text-xs">
+            {node.meta} result
+          </div>
+        </CanvasNodeField>
+      </CardContent>
+    </Card>
+  );
+}
+
+function CanvasNodeHeader({
+  node,
+  onRemove,
+}: {
+  node: WorkflowCanvasNode;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="relative flex items-start justify-between gap-3 pr-10">
+      <div className="absolute -top-1 -right-[22px] flex items-center gap-1 text-xs font-medium text-blue-600">
+        <span>output</span>
+        <span className="bg-background size-3 rounded-full border-2 border-blue-500 shadow-[0_0_0_4px_rgba(59,130,246,0.12)]" />
+      </div>
+      <div className="min-w-0">
+        <Badge
+          variant="outline"
+          className={cn(
+            "mb-1 rounded-sm px-1 py-0 text-xs",
+            workflowNodeBadgeClassName,
+          )}
+        >
+          {node.label}
+        </Badge>
+        <p className="truncate text-sm font-semibold">{node.title}</p>
+      </div>
+      <div className="flex items-center gap-1">
+        <Button variant="ghost" size="icon-xs" onClick={onRemove}>
+          <X />
+        </Button>
+        <span className="text-muted-foreground text-xs">{node.meta}</span>
+      </div>
+    </div>
+  );
+}
+
+function CanvasNodeField({
+  label,
+  meta,
+  hint,
+  required = false,
+  children,
+}: {
+  label: string;
+  meta?: string;
+  hint?: string;
+  required?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className="relative border-t pt-3 first:border-t-0 first:pt-0">
+      <span
+        className={cn(
+          "bg-background absolute top-4 -left-[23px] size-3 rounded-full border-2",
+          workflowNodePortClassName,
+        )}
+      />
+      <div className="mb-2 flex items-baseline gap-2">
+        <p className="text-sm font-semibold">
+          {label} {required && <span className="text-destructive">*</span>}
+        </p>
+        {meta && <span className="text-muted-foreground text-xs">{meta}</span>}
+      </div>
+      <div className="space-y-2">{children}</div>
+      {hint && <p className="text-muted-foreground mt-2 text-xs">{hint}</p>}
+    </div>
+  );
+}
+
+function CanvasReferenceUpload() {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      className="text-muted-foreground w-full justify-center border-dashed"
+    >
+      <UploadCloud />
+      Click to upload
+    </Button>
+  );
+}
+
+function CanvasSwitchRow({
+  checked,
+  label,
+}: {
+  checked: boolean;
+  label: string;
+}) {
+  return (
+    <div className="flex items-center gap-3">
+      <Switch checked={checked} size="default" />
+      <span className="text-muted-foreground text-sm font-medium">{label}</span>
+    </div>
+  );
+}
+
+function LabelledField({ label, value }: { label: string; value: string }) {
+  return (
+    <CanvasNodeField label={label}>
+      <div className="bg-background rounded-md border px-3 py-2 text-xs">
+        {value}
+      </div>
+    </CanvasNodeField>
   );
 }
 
@@ -1608,40 +2726,15 @@ function ExpandedFollowUpComposer() {
   );
 }
 
-function CopilotAssistantTurn({ children }: { children: ReactNode }) {
-  return (
-    <div
-      data-slot="aui_assistant-message-root"
-      data-role="assistant"
-      className="fade-in slide-in-from-bottom-1 animate-in relative duration-150"
-    >
-      <div
-        data-slot="aui_assistant-message-content"
-        className="text-foreground space-y-3 px-2 leading-relaxed wrap-break-word"
-      >
-        {children}
-      </div>
-    </div>
-  );
-}
-
 function CopilotSkillTurn({ skill }: { skill: SkillOption }) {
   return (
-    <div
-      data-slot="aui_user-message-root"
-      data-role="user"
-      className="fade-in slide-in-from-bottom-1 animate-in grid auto-rows-auto grid-cols-[minmax(40px,1fr)_auto] content-start gap-y-2 px-2 duration-150 [&:where(>*)]:col-start-2"
-    >
-      <div className="aui-user-message-content-wrapper relative col-start-2 min-w-0">
-        <div className="aui-user-message-content bg-muted text-foreground rounded-xl px-3 py-2">
-          <SkillChip skill={skill} />
-        </div>
-      </div>
-    </div>
+    <CopilotUserTurn>
+      <SkillChip skill={skill} />
+    </CopilotUserTurn>
   );
 }
 
-function CopilotPanel() {
+function CopilotPanel({ onCollapse }: { onCollapse: () => void }) {
   const [input, setInput] = useState("");
   const [selectedSkill, setSelectedSkill] = useState<SkillOption | undefined>();
   const [lastSkill, setLastSkill] = useState<SkillOption | undefined>(
@@ -1670,9 +2763,16 @@ function CopilotPanel() {
             Workspace chat
           </p>
         </div>
-        <Badge variant="outline" className="rounded-md">
-          Local
-        </Badge>
+        <TooltipIconButton
+          tooltip="Collapse Copilot"
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="rounded-md"
+          onClick={onCollapse}
+        >
+          <PanelRightClose />
+        </TooltipIconButton>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <div data-slot="aui_message-group" className="flex flex-col gap-y-4">
@@ -1723,6 +2823,15 @@ function WorkspaceHeader({
       </div>
       <div className="flex shrink-0 items-center gap-2">{children}</div>
     </header>
+  );
+}
+
+function ToolbarMetric({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="bg-muted/35 flex h-9 min-w-28 items-center gap-2 rounded-md border px-3">
+      <span className="text-muted-foreground truncate text-xs">{label}</span>
+      <span className="text-sm font-semibold tabular-nums">{value}</span>
+    </div>
   );
 }
 
